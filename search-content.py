@@ -232,7 +232,7 @@ def _build_search_cmd(pattern, folder, recursive, exts_text, case, regex):
         if not recursive: cmd.append("--max-depth=1")
         for e in exts_list:
             cmd += ["--glob", f"*.{e}"]
-        cmd += [pattern, folder]
+        cmd += ["-e", pattern, "--", folder]
     else:
         cmd = ["grep", "-n", "-H", "--binary-files=without-match",
                "--exclude-dir=.git", "--exclude-dir=node_modules",
@@ -243,7 +243,7 @@ def _build_search_cmd(pattern, folder, recursive, exts_text, case, regex):
         if exts_list:
             for e in exts_list:
                 cmd += ["--include", f"*.{e}"]
-        cmd += [pattern, folder]
+        cmd += ["-e", pattern, "--", folder]
     return cmd
 
 

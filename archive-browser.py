@@ -244,12 +244,12 @@ def _is_encrypted(path):
     """Détecte si l'archive est protégée par mot de passe."""
     try:
         if _is_rar(path):
-            r = subprocess.run([UNRAR_BIN, "v", path],
+            r = subprocess.run([UNRAR_BIN, "v", "--", path],
                                capture_output=True, text=True, timeout=5)
             out = r.stdout + r.stderr
             return "password" in out.lower() or "encrypted" in out.lower()
         else:
-            r = subprocess.run([SZ_BIN, "l", "-p", path],
+            r = subprocess.run([SZ_BIN, "l", "-p", "--", path],
                                capture_output=True, text=True, timeout=5)
             out = r.stdout + r.stderr
             return ("encrypted" in out.lower() or
@@ -301,7 +301,7 @@ with libarchive.file_reader(sys.argv[1]) as a:
             cmd = [SZ_BIN, "l"]
             if password:
                 cmd.append("-p" + password)
-            cmd.append(path)
+            cmd += ["--", path]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
             in_list = False
             for line in r.stdout.splitlines():
@@ -324,7 +324,7 @@ with libarchive.file_reader(sys.argv[1]) as a:
         try:
             cmd = [UNRAR_BIN, "v"]
             cmd += ["-p" + password] if password else ["-p-"]
-            cmd += [path]
+            cmd += ["--", path]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
             in_list = False
             for line in r.stdout.splitlines():
@@ -349,7 +349,7 @@ with libarchive.file_reader(sys.argv[1]) as a:
             cmd = [SZ_BIN, "l"]
             if password:
                 cmd.append("-p" + password)
-            cmd.append(path)
+            cmd += ["--", path]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
             in_list = False
             for line in r.stdout.splitlines():
@@ -375,8 +375,8 @@ def _extract(archive, names, dst, progress_cb=None, password=""):
     if _is_7z_multivolume(archive):
         # 7z gère les volumes automatiquement
         pwd_args = ["-p" + password] if password else []
-        cmd = [SZ_BIN, "x", archive, f"-o{dst}", "-y",
-               "-bsp1", "-bso0"] + pwd_args + names
+        cmd = [SZ_BIN, "x", f"-o{dst}", "-y",
+               "-bsp1", "-bso0"] + pwd_args + ["--", archive] + names
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
         BS = bytes([8])
@@ -398,7 +398,7 @@ def _extract(archive, names, dst, progress_cb=None, password=""):
         return
     if _is_rar(archive):
         pwd_arg = "-p" + password if password else "-p-"
-        cmd = [UNRAR_BIN, "x", "-y", pwd_arg, archive] + names + [dst + "/"]
+        cmd = [UNRAR_BIN, "x", "-y", pwd_arg, "--", archive] + names + [dst + "/"]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True)
         for line in proc.stdout:
@@ -412,8 +412,8 @@ def _extract(archive, names, dst, progress_cb=None, password=""):
     else:
         # 7z avec -bsp1 affiche "xx%" sur stdout
         pwd_args = ["-p" + password] if password else []
-        cmd = [SZ_BIN, "x", archive, f"-o{dst}", "-y",
-               "-bsp1", "-bso0"] + pwd_args + names
+        cmd = [SZ_BIN, "x", f"-o{dst}", "-y",
+               "-bsp1", "-bso0"] + pwd_args + ["--", archive] + names
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
         BS = bytes([8])  # backspace — séparateur 7z
@@ -1556,28 +1556,28 @@ class ArchiveCreatorWindow(Adw.Window):
             if pwd:   cmd.append(f"-hp{pwd}")
             if split and split != "0":
                 cmd.append(f"-v{split}m")
-            cmd += [out_path] + rel_srcs
+            cmd += ["--", out_path] + rel_srcs
 
         elif fmt == "7z":
             cmd = [SZ_BIN, "a", f"-mx={level}"]
             if pwd:   cmd += [f"-p{pwd}", "-mhe=on"]
             if split and split != "0":
                 cmd.append(f"-v{split}m")
-            cmd += [out_path] + rel_srcs
+            cmd += ["--", out_path] + rel_srcs
 
         elif fmt == "zip":
             cmd = [SZ_BIN, "a", "-tzip", f"-mx={level}"]
             if pwd:   cmd.append(f"-p{pwd}")
-            cmd += [out_path] + rel_srcs
+            cmd += ["--", out_path] + rel_srcs
 
         elif fmt.startswith("tar"):
             # tar.gz / tar.bz2 / tar.xz — -C pour changer de dossier
             compress_map = {"tar.gz": "z", "tar.bz2": "j", "tar.xz": "J"}
             flag = compress_map.get(fmt, "z")
             if cwd:
-                cmd = ["tar", f"-c{flag}f", out_path, "-C", cwd] + rel_srcs
+                cmd = ["tar", f"-c{flag}f", out_path, "-C", cwd, "--"] + rel_srcs
             else:
-                cmd = ["tar", f"-c{flag}f", out_path] + rel_srcs
+                cmd = ["tar", f"-c{flag}f", out_path, "--"] + rel_srcs
             cwd = None  # tar gère lui-même le -C, pas besoin de cwd subprocess
 
         else:
