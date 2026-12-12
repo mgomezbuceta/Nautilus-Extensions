@@ -1229,7 +1229,7 @@ class FilePanel(Gtk.Box):
 
     def _rsync(self, src, dst_dir, progress_cb=None):
         """Copie via rsync avec progression."""
-        cmd = ["rsync", "-a", "--progress", src, dst_dir + "/"]
+        cmd = ["rsync", "-a", "--progress", "--", src, dst_dir + "/"]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         for line in proc.stdout:
