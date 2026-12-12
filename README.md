@@ -358,6 +358,10 @@ A central hub to manage all the other extensions without manually moving files.
 - Auto-resize window based on extension count
 - Restart Nautilus button to apply changes instantly
 - Respected by `nautilus-extensions-tof-link` — disabled extensions stay disabled across reboots
+- Shows the installed version in the title bar
+- Checks GitHub for a newer release (at most once a day, cached in `~/.cache/nautilus-extensions/`) and warns with a banner, a desktop notification and a hint in the context menu
+
+> When publishing a release, bump `VERSION` in `extensions-manager.py` to match the tag (`vX.Y.Z`). The check only sees published GitHub releases, not bare tags.
 
 ---
 
