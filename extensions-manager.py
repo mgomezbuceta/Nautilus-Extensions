@@ -27,15 +27,27 @@
 #   nautilus -q
 
 import os
+import json
+import time
 import shutil
+import threading
 import subprocess
 import locale
+import urllib.request
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Nautilus", "4.1")
-from gi.repository import GObject, Gtk, Adw, Gdk, GLib, Nautilus, Pango
+from gi.repository import GObject, Gtk, Adw, Gdk, Gio, GLib, Nautilus, Pango
+
+# Versión de la colección. Debe coincidir con la etiqueta de la release (vX.Y.Z).
+VERSION = "1.1.0"
+REPO = "mgomezbuceta/Nautilus-Extensions"
+RELEASES_URL = f"https://github.com/{REPO}/releases"
+LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+CHECK_EVERY = 24 * 3600   # como mucho una consulta a GitHub al día
+CACHE_FILE = os.path.join(GLib.get_user_cache_dir(), "nautilus-extensions", "update.json")
 
 # ---------------------------------------------------------------------------
 # i18n
@@ -58,6 +70,12 @@ if _lang.startswith("fr"):
         "no_active":    "Aucune extension active",
         "no_disabled":  "Aucune extension désactivée",
         "restart_warn": "⚠ Redémarrer Nautilus fermera toutes les fenêtres.",
+        "version":      "Version {v}",
+        "new_version":  "Nouvelle version disponible : {v}",
+        "see_release":  "Voir les nouveautés",
+        "menu_update":  "Gérer les extensions · mise à jour disponible",
+        "notif_title":  "Extensions Nautilus : nouvelle version {v}",
+        "notif_body":   "Vous avez la version {cur}. Ouvrez le gestionnaire d'extensions pour voir les nouveautés.",
     }
 elif _lang.startswith("es"):
     T = {
@@ -75,6 +93,12 @@ elif _lang.startswith("es"):
         "no_active":    "No hay extensiones activas",
         "no_disabled":  "No hay extensiones desactivadas",
         "restart_warn": "⚠ Al reiniciar Nautilus se cerrarán todas las ventanas.",
+        "version":      "Versión {v}",
+        "new_version":  "Hay una versión nueva: {v}",
+        "see_release":  "Ver novedades",
+        "menu_update":  "Gestionar extensiones · hay una versión nueva",
+        "notif_title":  "Extensiones de Nautilus: versión {v} disponible",
+        "notif_body":   "Tienes la {cur}. Abre el gestor de extensiones para ver las novedades.",
     }
 else:
     T = {
@@ -92,6 +116,12 @@ else:
         "no_active":    "No active extensions",
         "no_disabled":  "No disabled extensions",
         "restart_warn": "⚠ Restarting Nautilus will close all windows.",
+        "version":      "Version {v}",
+        "new_version":  "New version available: {v}",
+        "see_release":  "See what's new",
+        "menu_update":  "Manage extensions · update available",
+        "notif_title":  "Nautilus extensions: version {v} available",
+        "notif_body":   "You have {cur}. Open the extensions manager to see what's new.",
     }
 
 EXTENSIONS_DIR = os.path.expanduser("~/.local/share/nautilus-python/extensions")
@@ -123,6 +153,99 @@ def _get_extensions(directory):
 
 def _ensure_disabled_dir():
     os.makedirs(DISABLED_DIR, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Versión y comprobación de actualizaciones
+# ---------------------------------------------------------------------------
+
+def _parse_version(tag):
+    """'v1.2.3' -> (1, 2, 3); None si no es una versión numérica."""
+    try:
+        return tuple(int(p) for p in str(tag).lstrip("vV").split("."))
+    except ValueError:
+        return None
+
+def _read_cache():
+    try:
+        with open(CACHE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def _write_cache(data):
+    try:
+        os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+        tmp = CACHE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, CACHE_FILE)
+    except OSError:
+        pass
+
+def _available_update(cache=None):
+    """Devuelve (etiqueta, url) si la última release es más nueva que VERSION."""
+    cache = _read_cache() if cache is None else cache
+    latest = _parse_version(cache.get("tag"))
+    current = _parse_version(VERSION)
+    if latest and current and latest > current:
+        url = cache.get("url")
+        if not (isinstance(url, str) and url.startswith(RELEASES_URL)):
+            url = RELEASES_URL
+        return cache["tag"], url
+    return None
+
+_check_lock = threading.Lock()
+
+def _fetch_latest():
+    req = urllib.request.Request(LATEST_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "nautilus-extensions-update-check",
+    })
+    with urllib.request.urlopen(req, timeout=5) as r:
+        data = json.load(r)
+    return data.get("tag_name"), data.get("html_url")
+
+def check_updates(callback=None, force=False):
+    """Consulta la última release en segundo plano (como mucho una vez al día)
+    y llama a callback(update) en el hilo principal. update es (etiqueta, url)
+    o None. Sin red, simplemente no avisa."""
+    def work():
+        with _check_lock:
+            cache = _read_cache()
+            fresh = time.time() - cache.get("checked", 0) < CHECK_EVERY
+            if force or not fresh:
+                try:
+                    tag, url = _fetch_latest()
+                    if _parse_version(tag):
+                        cache.update(tag=tag, url=url)
+                    cache["checked"] = time.time()
+                    _write_cache(cache)
+                except Exception:
+                    pass
+            update = _available_update(cache)
+            if update and cache.get("notified") != update[0]:
+                cache["notified"] = update[0]
+                _write_cache(cache)
+                GLib.idle_add(_notify_update, update[0])
+        if callback:
+            GLib.idle_add(lambda: callback(update) and False)
+    threading.Thread(target=work, daemon=True).start()
+
+def _notify_update(tag):
+    """Notificación de escritorio, una sola vez por cada versión nueva."""
+    app = Gtk.Application.get_default()
+    if app is not None:
+        n = Gio.Notification.new(T["notif_title"].format(v=tag))
+        n.set_body(T["notif_body"].format(cur=f"v{VERSION}"))
+        app.send_notification("nautilus-extensions-update", n)
+    return False
+
+def _open_url(url, parent=None):
+    try:
+        Gtk.UriLauncher.new(url).launch(parent, None, None, None)
+    except Exception:
+        Gio.AppInfo.launch_default_for_uri(url, None)
 
 # ---------------------------------------------------------------------------
 # Extension row widget
@@ -203,8 +326,16 @@ class ExtManagerWindow(Adw.Window):
         tv = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_decoration_layout(":close")
-        header.set_title_widget(Gtk.Label(label=T["title"]))
+        header.set_title_widget(Adw.WindowTitle(
+            title=T["title"], subtitle=T["version"].format(v=VERSION)))
         tv.add_top_bar(header)
+
+        # Aviso de versión nueva (se muestra cuando la hay)
+        self._update_url = RELEASES_URL
+        self._banner = Adw.Banner(button_label=T["see_release"])
+        self._banner.connect("button-clicked",
+                             lambda *_: _open_url(self._update_url, self))
+        tv.add_top_bar(self._banner)
 
         # Contenu principal
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -239,6 +370,14 @@ class ExtManagerWindow(Adw.Window):
         self.set_content(tv)
 
         self._populate()
+        self._show_update(_available_update())
+        check_updates(self._show_update)
+
+    def _show_update(self, update):
+        if update:
+            tag, self._update_url = update
+            self._banner.set_title(T["new_version"].format(v=tag))
+        self._banner.set_revealed(bool(update))
 
     def _populate(self):
         # Vider
@@ -363,13 +502,18 @@ class ExtManagerWindow(Adw.Window):
 class ExtManagerExtension(GObject.GObject, Nautilus.MenuProvider):
     __gtype_name__ = "ExtManagerExtension"
 
+    def __init__(self):
+        super().__init__()
+        # Al cargar Nautilus: comprueba si hay versión nueva (respeta la caché)
+        check_updates()
+
     def get_file_items(self, files):
         return []
 
     def get_background_items(self, folder):
         item = Nautilus.MenuItem(
             name="ExtManager::Open",
-            label=T["menu_label"],
+            label=T["menu_update"] if _available_update() else T["menu_label"],
             tip="Manage Nautilus Python extensions",
             icon="puzzle-piece-symbolic",
         )
