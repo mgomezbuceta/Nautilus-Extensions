@@ -186,7 +186,7 @@ def _is_encrypted(path: str) -> bool:
     Utilise -p"" pour éviter le blocage sur les archives chiffrées."""
     try:
         result = subprocess.run(
-            [SZ_BIN, "l", "-slt", '-p""', path],
+            [SZ_BIN, "l", "-slt", '-p""', "--", path],
             capture_output=True, text=True, timeout=5
         )
         output = result.stdout + result.stderr
@@ -374,9 +374,10 @@ class ExtractProgressDialog(Adw.Window):
     def _run_7z(self, archive, out_dir, password):
         """Lance 7z et retourne (returncode, error_output).
         Parse la progression depuis stdout via les backspaces."""
-        cmd = [SZ_BIN, "x", archive, f"-o{out_dir}", "-y", "-bsp1", "-bso0"]
+        cmd = [SZ_BIN, "x", f"-o{out_dir}", "-y", "-bsp1", "-bso0"]
         if password:
             cmd.append(f"-p{password}")
+        cmd += ["--", archive]
         # Ne pas ajouter -p sans mot de passe — cause des problèmes avec les RAR
 
         self._process = subprocess.Popen(
@@ -468,7 +469,7 @@ class ExtractProgressDialog(Adw.Window):
         total = 0
         try:
             r = subprocess.run(
-                [UNRAR_BIN, "l", archive],
+                [UNRAR_BIN, "l", "--", archive],
                 capture_output=True, text=True, timeout=5)
             for line in r.stdout.splitlines():
                 if line.strip().startswith("Extracting") or                    (len(line) > 50 and not line.startswith(" ---")):
@@ -478,7 +479,7 @@ class ExtractProgressDialog(Adw.Window):
         if total == 0:
             total = 100  # fallback
 
-        cmd = [UNRAR_BIN, "x", "-y", archive, out_dir + "/"]
+        cmd = [UNRAR_BIN, "x", "-y", "--", archive, out_dir + "/"]
         if password:
             cmd.insert(2, f"-p{password}")
         else:

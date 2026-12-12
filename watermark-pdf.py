@@ -203,6 +203,10 @@ def _build_watermark_pdf(text, opacity, angle_deg, font_size, color_rgb,
         off_x  = (work_w - page_wi) / 2.0
         off_y  = (work_h - page_hi) / 2.0
 
+    # El texto va entre comillas simples dentro de una primitiva -draw: se
+    # escapan \ y ' para que no pueda cerrar la cadena y añadir primitivas.
+    text = text.replace("\\", "\\\\").replace("'", "\\'")
+
     draws = []
     if diagonal:
         # Masque master : recalculer pas uniquement via une "taille effective"
